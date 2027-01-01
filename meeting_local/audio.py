@@ -9,6 +9,8 @@ from pathlib import Path
 
 from . import config
 
+AFCONVERT = "/usr/bin/afconvert"
+
 
 def list_audio_devices() -> list[tuple[int, str]]:
     """回傳 [(index, name)]，索引由 ffmpeg 當下輸出解析，不寫死。"""
@@ -93,10 +95,29 @@ def ensure_wav16k(src: Path, dst: Path) -> Path:
     if src.suffix.lower() == ".wav" and is_whisper_ready(src):
         dst.write_bytes(src.read_bytes())
         return dst
-    cmd = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
-           "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dst)]
-    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL)
-    return dst
+    tmp = dst.with_name(dst.stem + ".converting.wav")  # 成功才換上去：dst 可能是某場會議原本的錄音，轉壞檔時不能動到它
+    base = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src)]
+    tail = ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)]
+    # 先讓 ffmpeg 自己選聲道軌。選到解不開的那一軌才逐軌試（新 iPhone 的空間音訊會多放一軌 ffmpeg 不認得的編碼），
+    # 最後用 macOS 內建的轉檔。
+    tries = [[*base, *tail], *([*base, "-map", f"0:a:{i}", *tail] for i in range(4))]
+    if sys.platform == "darwin" and Path(AFCONVERT).exists():
+        tries.append([AFCONVERT, "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", "--mix", str(src), str(tmp)])
+    errors: list[str] = []
+    try:
+        for cmd in tries:
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+            if proc.returncode == 0 and _has_audio(tmp):
+                tmp.replace(dst)
+                return dst
+            errors.append((proc.stderr.strip().splitlines() or ["沒有輸出"])[-1])
+    finally:
+        tmp.unlink(missing_ok=True)
+    raise RuntimeError(f"「{src.name}」讀不出聲音：{errors[0]}")
+
+
+def _has_audio(wav: Path) -> bool:
+    return wav.exists() and wav.stat().st_size > 1024  # 只有檔頭＝沒轉出東西
 
 
 def normalize_wav(src: Path, dst: Path) -> Path:

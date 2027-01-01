@@ -31,8 +31,8 @@ CLAUDE_CODE = "https://docs.claude.com/en/docs/claude-code"
 BLACKHOLE = "https://existential.audio/blackhole/"
 
 VOICE_NAME = "Echoic 輸入法"
-VOICE_VERSION = "0.2.1"
-VOICE_DATE = "2026-11-19"
+VOICE_VERSION = "0.4.0"
+VOICE_DATE = "2026-12-23"
 VOICE_ZIP = "/voice/EchoicVoice-mac-arm64.zip"
 OPENAI_KEYS = "https://platform.openai.com/api-keys"
 BYTEPLUS_CONSOLE = "https://console.byteplus.com/"
@@ -359,7 +359,8 @@ VOICE_FAQ = [
     ("要錢嗎？",
      "App 免費。語音辨識是你自己的 OpenAI 或 BytePlus 帳戶在付費，依各家公布的語音辨識計價；講幾句話通常只是很小的金額，請以你帳戶的用量頁為準。"),
     ("我講的話會送到哪裡？",
-     "按住快捷鍵時錄到的聲音，會直接從你的電腦送到你選的辨識服務（OpenAI 或 BytePlus），不經過我們的伺服器，我們也收不到。"
+     "按住快捷鍵時錄到的聲音，連同你填的常用詞，會直接從你的電腦送到你選的辨識服務（OpenAI 或 BytePlus），不經過我們的伺服器，我們也收不到。"
+     "打開「口語整理」時，辨識出來的文字（不含聲音）和常用詞會再送一次給 OpenAI，選豆包引擎時也一樣；不想送就保持關閉。"
      "那家服務怎麼保存、會不會拿去訓練，依該服務的條款而定。公司或客戶的內容，請先確認可以交給第三方處理。"),
     ("API key 存在哪？會不會被打包或上傳？",
      "只存在你的電腦：~/.config/echoic-voice/openai-key、byteplus-key，權限設成只有你自己讀得到。App 本身不含任何 key；"
@@ -396,13 +397,15 @@ def page_voice() -> str:
 <h1>{VOICE_NAME}：<br>按住講話，<span class="hl">放開就打好字</span>。</h1>
 <p class="lead">在任何 App 裡按住 <kbd>⌃</kbd><kbd>⌥</kbd><kbd>/</kbd> 講話，放開後台灣正體文字直接貼到游標位置。辨識用你自己的 OpenAI 或豆包（BytePlus）API key，邊講邊送，放開後約 0.3～1 秒出字。</p>
 <p class="cta">{btn}</p>
-<p class="small">和 Echoic 本機版不同：輸入法的辨識在雲端，講話時聲音會送到你選的服務。App 不含任何 API key，也不經過我們的伺服器。</p>
+<p class="small">和 Echoic 本機版不同：輸入法的辨識在雲端，講話時聲音（和你填的常用詞）會送到你選的服務。App 不含任何 API key，也不經過我們的伺服器。</p>
 
 <h2>用起來是這樣</h2>
 <ul>
 <li><strong>按住 ⌃⌥/ 講話</strong>：螢幕下方出現提示條（紅點＋音量），放開後顯示「辨識中」，接著文字貼進去。</li>
 <li><strong>Esc</strong>：講到一半想放棄。</li>
 <li><strong>⌃⌥,</strong>：在 OpenAI 和豆包之間切換；選單列會顯示「〰 OpenAI」或「〰 豆包」。</li>
+<li><strong>常用詞</strong>：在「設定… › 常用詞」一行填一個人名、公司名或產品名，辨識時會優先往這些詞想，專有名詞比較不會被聽成同音字。</li>
+<li><strong>口語整理</strong>（選用，預設關）：去掉「嗯、那個」這類贅字，改口只留最後的版本。「三點開會，不對，四點開會」會變成「四點開會」。放開後約多等 1 秒；整理失敗或結果不對勁，就貼原文。</li>
 <li><strong>台灣正體</strong>：兩個引擎都直接出正體；萬一冒出簡體字，會自動轉回來。</li>
 </ul>
 
@@ -436,7 +439,8 @@ def page_voice() -> str:
 <h2>先說清楚做不到的</h2>
 <ul>
 <li>目前只有 Apple Silicon（M1 以後）Mac、macOS 13 以上。</li>
-<li>要有網路；辨識費用依你自己的 OpenAI／BytePlus 帳戶計。</li>
+<li>要有網路；辨識費用依你自己的 OpenAI／BytePlus 帳戶計。口語整理另外算在 OpenAI 帳戶，需要 OpenAI key。</li>
+<li>口語整理是 AI 做的，偶爾會把長句順得比原話精簡；選單的「複製上一段整理前的原文」可以拿回原話。</li>
 <li>快捷鍵目前不能改；沒有自動更新，新版請回這頁下載（App 選單有「下載新版…」）。</li>
 <li>App 沒有付費的 Apple 公證，第一次打開要多做一步。</li>
 </ul>

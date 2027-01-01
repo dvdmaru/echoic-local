@@ -4,6 +4,7 @@
 - stt_engine：語音辨識用本機 whisper（local，預設）或線上 API（api）。線上會上傳錄音，使用者自己選。
 - stt_api_base_url／stt_api_model：線上 API 的網址與模型（OpenAI 相容）。key 不在這裡，見 stt_api.save_key。
 - local_speed：本機 whisper 要跑多快（見 LOCAL_SPEEDS）。
+- theme：視窗的主題顏色（見 THEMES；配色本身在 web/app.css）。
 """
 from __future__ import annotations
 
@@ -16,6 +17,9 @@ from .stt_api import DEFAULT_BASE_URL, DEFAULT_MODEL
 
 ENGINES = ("local", "api")
 LOCAL_SPEEDS = ("fast", "background")
+# 主題 → 視窗底色（網頁畫出來之前先露出的顏色，要和 app.css 各主題的 --bg 一樣；tests/test_themes.py 會比對）
+THEMES = {"forest": "#141d1b", "midnight": "#131a2b", "graphite": "#1b1b1f",
+          "paper": "#faf7f1", "mist": "#f2f7f6", "sakura": "#fdf5f7"}
 
 DEFAULTS = {
     "auto_summary": False,
@@ -23,6 +27,7 @@ DEFAULTS = {
     "stt_api_base_url": DEFAULT_BASE_URL,
     "stt_api_model": DEFAULT_MODEL,
     "local_speed": "fast",
+    "theme": "forest",
     "update_check": True,       # 安裝版每天最多查一次 GitHub 有沒有新版（只連 GitHub、不送會議內容）
     "update_checked_at": 0.0,
     # 會議庫的分類欄位（使用者自訂；會議時間不用分類，直接用日期）
@@ -59,6 +64,8 @@ def _valid(key: str, value) -> bool:
         return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
     if key == "stt_engine":
         return value in ENGINES
+    if key == "theme":
+        return isinstance(value, str) and value in THEMES
     if key == "local_speed":
         return value in LOCAL_SPEEDS
     if key in ("stt_api_base_url", "stt_api_model"):

@@ -1,10 +1,13 @@
 'use strict';
 // Echoic 本機版：網頁介面。資料全部來自 window.pywebview.api（本機 Python），不連任何外部網站。
 
+// 匯入音檔頁的狀態：file＝選好的檔（後端回的資訊），job＝正在匯入的那場，run＝匯入後接著轉逐字稿
+function newImport(language = 'zh') { return { file: null, name: '', when: '', language, labels: {}, attendees: '', job: '', run: true }; }
 const S = {
   boot: null, tree: null, view: 'list', mid: null, tab: 'summary', file: null, meeting: null,
   list: { labels: {}, query: '', from: '', to: '', transcript: true }, sel: new Set(), expanded: new Set(),
   project: null, rec: { phase: 'setup', source: null, language: 'zh', labels: {}, name: '', attendees: '', notes: [], ctx: null, result: null, job: '' },
+  imp: newImport(),
   cursor: 0, log: [], busy: '', busyJob: '', recLive: null,
 };
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -13,15 +16,20 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const api = (name, ...args) => window.pywebview.api[name](...args);
 const SWATCH = ['#8fd3c9', '#ffd166', '#ff7a59', '#c7b8ff', '#b5e48c', '#f4a7c0', '#9ecbff'];
 const SPK = ['#ffd166', '#8fd3c9', '#ffb59f', '#c7b8ff', '#b5e48c', '#f4a7c0', '#9ecbff'];
+// 主題：顏色在 app.css，這裡只有名字。網址帶著存好的主題，第一個畫面就是對的顏色。
+const THEMES = [['forest', '墨綠（深）'], ['midnight', '午夜藍（深）'], ['graphite', '石墨紫（深）'], ['paper', '米白（淺）'], ['mist', '晨霧青（淺）'], ['sakura', '櫻粉（淺）']];
+function applyTheme(id) { document.documentElement.dataset.theme = THEMES.some(([t]) => t === id) ? id : 'forest'; }
+applyTheme(new URLSearchParams(location.search).get('theme'));
 const ICON = {
   search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   mic: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
-  doc: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9fb3ae" stroke-width="2" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>',
-  check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9fb3ae" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
+  doc: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" style="stroke:var(--muted)" stroke-width="2" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>',
+  check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" style="stroke:var(--muted)" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
-  plug: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9fb3ae" stroke-width="2" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>',
-  gear: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9fb3ae" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
+  plug: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" style="stroke:var(--muted)" stroke-width="2" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>',
+  gear: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" style="stroke:var(--muted)" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
   down: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>',
+  up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></svg>',
   logo: '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#0f5c57"/><path d="M6 13v0M9.5 9v8M13 6v14M16.5 10v6M20 12v2" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/></svg>',
 };
 
@@ -32,7 +40,7 @@ function toast(msg, ms = 2600) {
 function swatch(value) {
   const vals = (S.tree?.groups || []).map((g) => g.value);
   const i = vals.indexOf(value);
-  return i < 0 ? '#7f948f' : SWATCH[i % SWATCH.length];
+  return i < 0 ? 'var(--ghost)' : SWATCH[i % SWATCH.length];
 }
 function speakerColor(name, map) {
   if (!map.has(name)) map.set(name, SPK[map.size % SPK.length]);
@@ -84,6 +92,7 @@ function render() {
   if (v === 'list') return renderList();
   if (v === 'meeting') return renderMeeting();
   if (v === 'record') return renderRecord();
+  if (v === 'import') return renderImport();
   if (v === 'project') return renderProject();
   if (v === 'todos') return renderTodos();
   if (v === 'settings') return renderSettings();
@@ -103,6 +112,7 @@ function renderSide() {
     <button class="searchbtn" id="sbtn" type="button">${ICON.search}<span>搜尋會議</span><kbd>⌘K</kbd></button>
     ${live ? `<button class="recbtn live" id="rbtn" type="button"><span class="dot"></span>錄音中 <span class="mono" id="sideclock">${fmtClock(live.elapsed)}</span></button>`
             : `<button class="recbtn" id="rbtn" type="button">${ICON.mic}開始錄音</button>`}
+    <button class="impbtn${S.view === 'import' ? ' on' : ''}" id="ibtn" type="button">${ICON.up}匯入音檔</button>
     <div class="navlist">
       <button class="navitem${S.view === 'list' && !Object.keys(L).length && !S.list.query ? ' on' : ''}" data-nav="all" type="button">${ICON.doc}<span>全部會議</span><span class="n">${t.total}</span></button>
       <button class="navitem${S.view === 'todos' ? ' on' : ''}" data-nav="todos" type="button">${ICON.check}<span>未完成待辦</span><span class="n">${t.open_todos}</span></button>
@@ -125,6 +135,7 @@ function renderSide() {
   $('#side').innerHTML = h;
   $('#sbtn').onclick = openSearch;
   $('#rbtn').onclick = () => go('record');
+  $('#ibtn').onclick = () => go('import');
   $$('#side [data-nav]').forEach((b) => b.onclick = () => {
     const n = b.dataset.nav;
     if (n === 'all') { S.list = { labels: {}, query: '', from: '', to: '', transcript: true }; S.sel.clear(); go('list'); }
@@ -148,7 +159,7 @@ function renderSide() {
 function renderStatus() {
   const s = S.boot.settings;
   const engine = s.stt_engine === 'api' ? `線上（${esc(s.stt_api_host)}）` : `本機 whisper${s.local_speed === 'background' ? '（背景模式）' : ''}`;
-  const busy = S.busy ? `<a class="busy" id="busylink">⏳ ${esc({ pipeline: '轉逐字稿中', summary: '產生摘要中', models: '下載模型中', update: '更新中', project: 'Claude 整理進度中' }[S.busy] || S.busy)}…${pctText()}</a>` : '';
+  const busy = S.busy ? `<a class="busy" id="busylink">⏳ ${esc({ pipeline: '轉逐字稿中', summary: '產生摘要中', import: '匯入音檔中', models: '下載模型中', update: '更新中', project: 'Claude 整理進度中' }[S.busy] || S.busy)}…${pctText()}</a>` : '';
   $('#status').innerHTML = `<span>🔒 存在這台 Mac</span><span>語音辨識：${engine}</span>
     <span>摘要：${S.boot.has_claude ? (s.auto_summary ? '你的 Claude（自動）' : '你的 Claude（手動）') : '沒裝 Claude Code'}</span>
     <span>AI 助理讀取：${s.mcp_enabled ? '開' : '關'}</span>${busy}<span class="grow">v${esc(S.boot.version)}</span>`;
@@ -206,7 +217,7 @@ async function renderList() {
     h += `<div class="row${S.sel.has(m.id) ? ' sel' : ''}" data-id="${esc(m.id)}"><input type="checkbox" aria-label="選取 ${esc(m.title)}"${S.sel.has(m.id) ? ' checked' : ''}>
       <span class="when">${esc(m.date)}<br>${esc(m.time)}</span>
       <div class="body"><button class="name" type="button">${esc(m.title)}</button>
-        <div class="tags">${tags}${m.open_todos ? `<span class="tag" style="background:#2b2a1a;color:var(--sun)">待辦 ${m.open_todos}</span>` : ''}${m.stage !== '摘要完成' ? `<span class="tag">${esc(m.stage)}</span>` : ''}${m.private ? '<span class="tag">🔒 不給 AI 助理</span>' : ''}</div>
+        <div class="tags">${tags}${m.open_todos ? `<span class="tag" style="background:var(--sun-bg);color:var(--sun)">待辦 ${m.open_todos}</span>` : ''}${m.stage !== '摘要完成' ? `<span class="tag">${esc(m.stage)}</span>` : ''}${m.private ? '<span class="tag">🔒 不給 AI 助理</span>' : ''}</div>
         ${hits || (m.one_liner ? `<div class="one">${esc(m.one_liner)}</div>` : '')}</div>
       <span class="muted small">${m.duration_min ? Math.round(m.duration_min) + ' 分' : ''}</span></div>`;
   }
@@ -248,7 +259,7 @@ function renderMeeting() {
   crumbs([...cats.slice(0, 2).filter((c) => m.labels[c]).map((c, i) => ({ t: m.labels[c], go: { view: 'project', params: { list: { ...S.list, labels: Object.fromEntries(cats.slice(0, i + 1).filter((x) => m.labels[x]).map((x) => [x, m.labels[x]])) }, project: null } } })),
     { t: `${shortDate(m.date)} ${m.title}`, cur: true }], m.id);
   const chips = [`<span class="chip">📅 ${esc(m.date)} ${esc(m.time)}${m.duration_min ? ' · ' + Math.round(m.duration_min) + ' 分' : ''}</span>`,
-    ...cats.map((c) => m.labels[c] ? `<button class="chip" type="button" data-lab="${esc(c)}"><span class="sw" style="background:${c === cats[0] ? swatch(m.labels[c]) : '#3a4945'}"></span>${esc(m.labels[c])}</button>` : ''),
+    ...cats.map((c) => m.labels[c] ? `<button class="chip" type="button" data-lab="${esc(c)}"><span class="sw" style="background:${c === cats[0] ? swatch(m.labels[c]) : 'var(--dot)'}"></span>${esc(m.labels[c])}</button>` : ''),
     m.attendees.length ? `<span class="chip">👥 ${esc(m.attendees.slice(0, 3).join('、'))}${m.attendees.length > 3 ? ' +' + (m.attendees.length - 3) : ''}</span>` : '',
     m.language && m.language !== 'zh' ? `<span class="chip">🌐 ${esc((LANGS.find(([v]) => v === m.language) || [, m.language])[1])}</span>` : '',
     m.private ? '<span class="chip">🔒 不給 AI 助理</span>' : ''].join('');
@@ -390,10 +401,11 @@ function rerunDialog(m, engine = '') {
   $$('input[name=rl]', d).forEach((r) => r.onchange = () => { lang = r.value; $$('label.radio', d).forEach((x) => x.classList.toggle('on', x.contains(r))); });
   $('#rrOk', d).onclick = () => { closeDialog(); runPipeline(m.id, engine, lang); };
 }
-async function runPipeline(id, engine = '', language = '') {
-  const r = await api('run_pipeline', id, null, '', engine, language);
+async function runPipeline(id, engine = '', language = '', attendees = '') {
+  const r = await api('run_pipeline', id, null, attendees, engine, language);
   if (r.ok === false) return toast(r.error);
-  S.busy = 'pipeline'; S.busyJob = id; renderStatus(); render();
+  S.busy = 'pipeline'; S.busyJob = id; renderStatus();
+  if (S.view === 'meeting' && S.mid === id) render();  // 匯入完自動接著轉時，別重畫使用者正在用的頁面（打到一半的筆記會不見）
 }
 
 // ------------------------------------------------------------------ 錄音
@@ -552,13 +564,74 @@ function drawWave() {
   const w = c.clientWidth * 2; if (c.width !== w) c.width = w;
   const g = c.getContext('2d'), h = c.height, lv = S.recLive.levels || [];
   g.clearRect(0, 0, c.width, h);
-  const n = 160, bw = c.width / n;
+  const n = 160, bw = c.width / n, css = getComputedStyle(document.documentElement);
+  const hot = css.getPropertyValue('--sun').trim(), base = css.getPropertyValue('--wave').trim();
   for (let i = 0; i < n; i++) {
     const db = lv[lv.length - n + i]; if (db === undefined) continue;
     const v = Math.max(0.03, Math.min(1, (db + 60) / 55)), bh = v * h * 0.92;
-    g.fillStyle = i > n - 12 ? '#ffd166' : '#2f7d73';
+    g.fillStyle = i > n - 12 ? hot : base;
     g.fillRect(i * bw + 1, (h - bh) / 2, Math.max(2, bw - 3), bh);
   }
+}
+
+// ------------------------------------------------------------------ 匯入音檔
+function renderImport() {
+  crumbs([{ t: '匯入音檔', cur: true }]);
+  const I = S.imp, t = S.tree, b = S.boot, s = b.settings, f = I.file, busy = !!S.busy, ready = !b.missing.length;
+  const online = s.stt_engine === 'api';
+  const opts = (c) => Object.keys(t.values[c] || {}).map((v) => `<option value="${esc(v)}">`).join('');
+  const from = f && { name: '從檔名讀到的', tags: '從檔案裡的紀錄讀到的', mtime: '⚠️ 檔案裡沒有錄音時間，這是檔案的修改時間，請確認' }[f.recorded_from];
+  const form = !f ? '' : `<div class="form" style="margin-top:16px">
+      <label for="iWhen">錄音時間</label><div><input type="datetime-local" id="iWhen" value="${esc(I.when)}"><div class="note" style="margin-top:4px">${from}。會議用這個時間排序，不對就改。</div></div>
+      <label>會議語言</label><div>${langRadios('ilang', I.language)}<div class="note" style="margin-top:4px">選錄音裡實際講的語言；英文會議選中文會被翻成中文、容易幻覺。</div></div>
+      <label for="iName">會議名稱</label><input type="text" id="iName" value="${esc(I.name)}" placeholder="選填；留空＝摘要後由模型取名">
+      ${t.categories.map((c) => `<label>${esc(c)}</label><div><input type="text" list="di-${esc(c)}" data-il="${esc(c)}" aria-label="${esc(c)}" value="${esc(I.labels[c] || '')}" placeholder="選填，可打新的"><datalist id="di-${esc(c)}">${opts(c)}</datalist></div>`).join('')}
+      <label for="iAtt">與會者</label><input type="text" id="iAtt" value="${esc(I.attendees)}" placeholder="選填，逗號分隔；填了就照人數分離、摘要用人名">
+    </div>
+    <div class="chips" style="margin-top:18px"><button class="btn hot" id="iGo" type="button" style="min-height:44px;padding:10px 20px"${busy || !ready ? ' disabled' : ''}>匯入並轉逐字稿${s.auto_summary && b.has_claude ? '＋摘要' : ''}（${online ? '線上 ' + esc(s.stt_api_host) : '本機'}）</button>
+      <button class="btn" id="iOnly" type="button"${busy ? ' disabled' : ''}>只匯入，之後再轉</button></div>
+    <p class="note">${online ? '⚠️ 線上語音辨識會把錄音上傳到 ' + esc(s.stt_api_host) + '。要改回本機：設定 › 語音辨識。' : '本機轉錄：一小時的會議大約 12～16 分鐘，轉的時候電腦照常能用。'}${busy ? '<br>另一件事還在跑，等它做完才能匯入。' : ''}</p>`;
+  $('#view').innerHTML = `<div class="page"><main class="article"><h1 class="title">匯入音檔</h1>
+    ${ready ? '' : '<div class="box warn" style="margin-bottom:14px"><div class="h">初次設定還沒完成</div>還沒下載語音辨識模型。可以先匯入，轉逐字稿前到「設定」下載（約 1.6 GB，一次）。</div>'}
+    ${f ? `<div class="box"><div class="h" style="word-break:break-all">${esc(f.file)}</div><span class="muted">${fmtClock(f.duration)} · ${mb(f.size)} MB</span></div>
+      <div style="margin-top:10px"><button class="btn" id="iPick" type="button"${busy ? ' disabled' : ''}>換一個檔案…</button></div>`
+      : `<div class="empty"><p style="margin:0 0 12px">手機錄音、其他軟體錄的檔都可以。支援 m4a（iPhone 語音備忘錄）、mp3、wav、aac、flac、ogg、wma、amr；影片檔（mp4、mov）會取出聲音。</p>
+      <button class="btn primary" id="iPick" type="button" style="min-height:44px;padding:10px 20px"${busy ? ' disabled' : ''}>${ICON.up}選擇檔案…</button>${busy ? '<p class="note">另一件事還在跑，等它做完才能匯入。</p>' : ''}</div>`}
+    ${form}</main>
+    <aside class="rail" aria-label="怎麼從手機傳過來"><div><div class="railh">從 iPhone 傳到這台 Mac</div>
+      <ol style="margin:6px 0;padding-left:20px"><li>打開「語音備忘錄」，點那段錄音</li><li>用「分享」› AirDrop，選這台 Mac</li><li>檔案會在「下載項目」，回來這裡按「選擇檔案」</li></ol>
+      <p class="note">不用 AirDrop 也可以存到 iCloud 雲碟，或用訊息、email 傳給自己。</p></div>
+      <div class="note">匯入只在這台電腦上轉檔，原檔不會動，也不會搬走。</div></aside></div>`;
+  $('#iPick').onclick = async () => {
+    const r = await api('pick_audio');
+    if (r.cancelled) return;
+    if (r.ok === false) return toast(r.error, 7000);
+    I.file = r; I.name = r.name; I.when = r.recorded_at;
+    if (S.view === 'import') renderImport();
+  };
+  if (!f) return;
+  $('#iWhen').oninput = (e) => { I.when = e.target.value; };
+  $('#iName').oninput = (e) => { I.name = e.target.value; };
+  $('#iAtt').oninput = (e) => { I.attendees = e.target.value; };
+  $$('#view [data-il]').forEach((i) => i.oninput = () => { I.labels[i.dataset.il] = i.value; });
+  $$('#view input[name=ilang]').forEach((r) => r.onchange = () => { I.language = r.value; renderImport(); });
+  const start1 = async (run) => {
+    $('#iGo').disabled = $('#iOnly').disabled = true;  // 連按兩下會匯入兩場
+    const r = await api('import_audio', { recorded_at: I.when, name: I.name, labels: I.labels, attendees: I.attendees, language: I.language });
+    if (r.ok === false) { renderImport(); return toast(r.error, 6000); }
+    I.run = run; I.job = r.job; S.busy = 'import'; S.busyJob = r.job; renderStatus(); renderImport();
+  };
+  $('#iGo').onclick = () => start1(true);
+  $('#iOnly').onclick = () => start1(false);
+}
+async function onImported(d) {
+  const I = S.imp;
+  if (!d.ok) { toast('沒有匯入：' + (d.error || '看工作紀錄'), 8000); if (S.view === 'import') renderImport(); return; }
+  const watching = S.view === 'import';
+  S.imp = newImport(I.language);
+  await refreshTree();
+  if (I.run) await runPipeline(d.job, '', I.language, I.attendees); else toast('匯入完成', 4000);
+  if (watching) openMeeting(d.job); else if (S.view === 'list') renderList();
 }
 
 // ------------------------------------------------------------------ 專案追蹤
@@ -632,7 +705,9 @@ async function renderSettings() {
   const mi = await api('mcp_info');
   const cats = s.categories;
   const recent = mi.recent.slice(0, 8).map((r) => `<div class="small"><span class="mono muted">${esc(r.at)}</span> ${esc(r.client)} · ${esc(r.tool)}${r.meetings && r.meetings.length ? ` · ${r.meetings.length} 場` : ''}</div>`).join('') || '<div class="note">還沒有任何 AI 助理讀取過。</div>';
+  const themeNow = document.documentElement.dataset.theme;
   $('#view').innerHTML = `<div class="settings">
+    <section><h2>主題顏色</h2><div class="themes" role="radiogroup" aria-label="主題顏色">${THEMES.map(([id, n]) => `<button class="theme" type="button" role="radio" data-pick="${id}" aria-checked="${id === themeNow}"><span class="pv" data-theme="${id}" aria-hidden="true"><i></i><i></i><i></i></span>${esc(n)}</button>`).join('')}</div></section>
     <section><h2>語音辨識</h2>
       <div class="seg" role="radiogroup" aria-label="語音辨識"><button type="button" role="radio" data-eng="local" class="${s.stt_engine === 'local' ? 'on' : ''}" aria-checked="${s.stt_engine === 'local'}">本機 whisper（錄音不出電腦）</button>
         <button type="button" role="radio" data-eng="api" class="${s.stt_engine === 'api' ? 'on' : ''}" aria-checked="${s.stt_engine === 'api'}">線上 API（較快，會上傳錄音）</button></div>
@@ -680,6 +755,11 @@ async function renderSettings() {
       return confirmDialog('改用線上語音辨識？', esc(warn) + '<br><br>之後的會議都用線上辨識，隨時可以改回本機。', '改用線上', async () => { await save({ stt_engine: 'api' }); renderSettings(); });
     }
     await save({ stt_engine: 'local' }); renderSettings();
+  });
+  $$('#view [data-pick]').forEach((btn) => btn.onclick = async () => {
+    const before = document.documentElement.dataset.theme; applyTheme(btn.dataset.pick);
+    if (!await save({ theme: btn.dataset.pick })) applyTheme(before);
+    $$('#view [data-pick]').forEach((x) => x.setAttribute('aria-checked', x.dataset.pick === document.documentElement.dataset.theme));
   });
   $('#sBg').onchange = (e) => save({ local_speed: e.target.checked ? 'background' : 'fast' });
   const saveKey = async (key) => { const r = await api('save_anthropic_key', key); $('#lKey').value = ''; if (r.ok === false) return toast(r.error); S.boot.settings = r.settings; renderSettings(); toast(key ? '已儲存' : '已刪除'); };
@@ -847,6 +927,8 @@ async function pollTick() {
 }
 async function onDone(d) {
   renderStatus();
+  if (d.step === 'import') return onImported(d);
+  if (S.view === 'import') renderImport();  // 匯入鈕從「等它做完」變回可以按
   if (d.step === 'pipeline' || d.step === 'summary') {
     await refreshTree();
     const id = d.new_id || d.job;

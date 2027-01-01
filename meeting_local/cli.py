@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from . import __version__, config, glossary, joblock, settings
@@ -84,6 +85,14 @@ def parse_attendees(text: str | None) -> list[str]:
         if name and name not in out:
             out.append(name)
     return out
+
+
+def _saved_attendees(run_json: Path) -> list[str]:
+    try:
+        saved = json.loads(run_json.read_text(encoding="utf-8")).get("attendees")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return []
+    return [str(x) for x in saved] if isinstance(saved, list) else []
 
 
 def _effective_speakers(args: argparse.Namespace) -> int:
@@ -298,6 +307,29 @@ def cmd_live_check(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_import(args: argparse.Namespace) -> int:
+    from . import importer
+
+    out_root = Path(args.out).expanduser()
+    failed = 0
+    for path in args.files:
+        src = Path(path).expanduser()
+        try:
+            info = importer.inspect(src)
+            when = datetime.strptime(info["recorded_at"], "%Y-%m-%dT%H:%M")
+            job = importer.job_folder(out_root, when, info["name"], src.stem)
+            importer.import_audio(src, job, labels=_parse_labels(args.label), language=args.language or "")
+        except (ValueError, RuntimeError, OSError) as exc:
+            log(f"❌ {src.name}：{exc}")
+            failed += 1
+            continue
+        log(f"✅ {src.name} → {job}")
+        _refresh_index(job)
+        if args.transcribe:
+            failed += main(["transcribe", str(job)]) != 0
+    return 1 if failed else 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     from .mcp_server import main as mcp_main
 
@@ -425,6 +457,9 @@ def cmd_transcribe(args: argparse.Namespace) -> Path:
     _memory_hint()
     model_wav, levels = _model_wav(job, wav, args)
     run_json = job / "run.json"
+    if not parse_attendees(getattr(args, "attendees", None)):
+        # 匯入時或上次轉錄填過的名單要沿用，不然「只匯入，之後再轉」和「重轉」會把它清掉
+        args.attendees = ", ".join(_saved_attendees(run_json)) or None
     lang = meeting_language(args, run_json)
     log(f"會議語言：{config.LANGUAGES.get(lang, lang)}")
 
@@ -902,6 +937,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("live-check", help="測試即時字幕的翻譯連線（送一句固定的英文給 Claude，不含會議內容）")
     sp.set_defaults(func=cmd_live_check)
+
+    sp = sub.add_parser("import", help="匯入現成的音檔（手機錄音等）變成會議；原檔不動，不會蓋掉既有的會議")
+    sp.add_argument("files", nargs="+")
+    sp.add_argument("--out", default=str(config.OUT_ROOT))
+    sp.add_argument("--label", action="append", default=[], help="分類，例：--label 客戶=A公司")
+    sp.add_argument("--language", choices=config.LANGUAGES, default=None)
+    sp.add_argument("--transcribe", action="store_true", help="匯入後接著轉逐字稿")
+    sp.set_defaults(func=cmd_import)
 
     sp = sub.add_parser("label", help="替會議設定分類（例：--label 客戶=A公司 --label 專案=官網改版）")
     sp.add_argument("paths", nargs="+", help="會議資料夾（可只給資料夾名稱）")

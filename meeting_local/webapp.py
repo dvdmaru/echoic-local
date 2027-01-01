@@ -20,12 +20,12 @@ import sys
 import threading
 import time
 import urllib.parse
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, config, library, mcp_server, settings, updater
+from . import __version__, config, importer, library, mcp_server, settings, updater
 from .recorder import Recorder
-from .summarize import safe_title
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 WEB_FILES = {"index.html", "app.css", "app.js"}
@@ -52,12 +52,13 @@ class Api:
         self._rec = Recorder()
         self._lock = threading.Lock()
         self._log: list[str] = []
-        self._busy: str = ""          # 正在跑的工作：pipeline／summary／models／update／project
+        self._busy: str = ""          # 正在跑的工作：pipeline／summary／import／models／update／project
         self._busy_job: str = ""
         self._last_done: dict | None = None
         self._release: dict | None = None
         self._progress: dict | None = None   # 下載進度：{"label", "done", "total"}，給畫面畫進度條
         self._rec_labels: dict = {}
+        self._picked: Path | None = None     # 匯入：使用者在系統視窗選的檔。畫面只拿得到檔名，不能指定任意路徑
         self._live = None  # 這場的即時字幕（live.LiveSession），停止錄音後保留到下一場，畫面還看得到
 
     # ------------------------------------------------------------ 共用
@@ -136,7 +137,7 @@ class Api:
 
         s = settings.load()
         return {
-            "auto_summary": s["auto_summary"], "stt_engine": s["stt_engine"], "local_speed": s["local_speed"],
+            "theme": s["theme"], "auto_summary": s["auto_summary"], "stt_engine": s["stt_engine"], "local_speed": s["local_speed"],
             "stt_api_base_url": s["stt_api_base_url"], "stt_api_model": s["stt_api_model"],
             "stt_api_host": stt_api.host_of(s["stt_api_base_url"]), "has_api_key": stt_api.load_key() is not None,
             "update_check": s["update_check"], "categories": s["categories"],
@@ -170,7 +171,7 @@ class Api:
     @_expected
     def save_settings(self, values: dict) -> dict:
         allowed = {"auto_summary", "local_speed", "update_check", "categories", "mcp_enabled", "mcp_transcripts",
-                   "mcp_scope", "stt_engine"}
+                   "mcp_scope", "stt_engine", "theme"}
         vals = {k: v for k, v in (values or {}).items() if k in allowed}
         if "categories" in vals and not settings._valid("categories", vals["categories"]):
             raise ValueError(f"分類欄位要 1～{settings.MAX_CATEGORIES} 個、不能重複")
@@ -394,9 +395,8 @@ class Api:
     def record_start(self, opts: dict) -> dict:
         if self._busy:
             raise RuntimeError("轉錄或摘要還在跑，等它做完再錄下一場")
-        stamp = time.strftime("%Y-%m-%d-%H%M")
-        name = (opts.get("name") or "").strip()
-        job = self._out_root / (f"{stamp}-{safe_title(name)}" if name else stamp)
+        # 同一分鐘已經有會議（剛匯入的、剛錄完的）就另開資料夾，不然會蓋掉那場的 audio.wav
+        job = importer.job_folder(self._out_root, datetime.now(), (opts.get("name") or "").strip(), "錄音")
         notes = self._rec.start(job, opts.get("source") or "mic")
         self._rec_labels = {k: v for k, v in (opts.get("labels") or {}).items()}
         if any(v.strip() for v in self._rec_labels.values()):
@@ -499,6 +499,56 @@ class Api:
             return []
         return [{"t": a, "text": b} for a, b in re.findall(r"^- \[(\d\d:\d\d:\d\d)\] (.*)$", text, re.M)]
 
+    # ------------------------------------------------------------ 匯入音檔
+    def _ask_open(self) -> Path | None:
+        import webview
+
+        if self._window is None:
+            return None
+        kinds = ";".join(f"*.{e}" for e in importer.EXTENSIONS)
+        res = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                             file_types=(f"音檔 ({kinds})", "所有檔案 (*.*)"))
+        if not res:
+            return None
+        return Path(res if isinstance(res, str) else res[0])
+
+    @_expected
+    def pick_audio(self) -> dict:
+        path = self._ask_open()
+        if path is None:
+            return {"ok": False, "cancelled": True}
+        info = importer.inspect(path)
+        self._picked = path
+        return {"ok": True, **info}
+
+    @_expected
+    def import_audio(self, opts: dict) -> dict:
+        from .cli import parse_attendees
+
+        src = self._picked
+        if src is None:
+            raise ValueError("先選一個音檔")
+        try:
+            when = datetime.strptime(str(opts.get("recorded_at") or "")[:16], "%Y-%m-%dT%H:%M")
+        except ValueError:
+            raise ValueError("錄音時間沒填完整") from None
+        if self._busy:
+            raise RuntimeError("另一件事還在跑，等它做完再匯入")
+        job = importer.job_folder(self._out_root, when, (opts.get("name") or "").strip(), src.stem)
+        labels = {k: str(v).strip() for k, v in (opts.get("labels") or {}).items()}
+
+        def work():
+            self._say(f"匯入 {src.name} → {job}")
+            info = importer.import_audio(src, job, labels=labels, attendees=parse_attendees(opts.get("attendees")),
+                                         language=opts.get("language") or "")
+            self._say(f"✅ 匯入完成：{info['duration'] / 60:.1f} 分鐘（原檔沒有動）")
+            self._picked = None
+            self._refresh(job)
+            return {"ok": True}
+
+        self._start("import", job.name, work)
+        return {"ok": True, "job": job.name}
+
     # ------------------------------------------------------------ 轉錄／摘要
     def _run_cli(self, argv: list[str]) -> int:
         from .cli import main as cli_main
@@ -513,13 +563,21 @@ class Api:
         with contextlib.redirect_stdout(Sink()), contextlib.redirect_stderr(Sink()):
             return cli_main(argv)
 
-    def _resolve(self, job_name: str) -> str:
-        """摘要後資料夾會改名成「時間戳-標題」；回傳現在的名稱。"""
-        if (self._out_root / job_name).is_dir():
-            return job_name
-        stamp = job_name[:15]
-        cands = sorted(p.name for p in self._out_root.iterdir() if p.is_dir() and p.name.startswith(stamp))
-        return cands[-1] if cands else job_name
+    def _inode(self, job_name: str) -> int | None:
+        try:
+            return (self._out_root / job_name).stat().st_ino
+        except OSError:
+            return None
+
+    def _resolve(self, job_name: str, inode: int | None) -> str:
+        """摘要後資料夾會改名成「時間戳-標題」；回傳現在的名稱。
+        改名不會換 inode，所以用它認；只比對時間戳的話，同一分鐘有兩場就會認成別場。"""
+        if inode is not None:
+            for p in self._out_root.iterdir():
+                with contextlib.suppress(OSError):
+                    if p.is_dir() and p.stat().st_ino == inode:
+                        return p.name
+        return job_name
 
     @_expected
     def run_pipeline(self, mid: str, summary: bool | None = None, attendees: str = "", engine: str = "",
@@ -539,10 +597,12 @@ class Api:
         if not re.match(r"^\d{4}-\d{2}-\d{2}-\d{4}$", mid):
             argv.append("--no-rename")  # 使用者自己取的名字就保留
 
+        inode = self._inode(mid)
+
         def work():
             rc = self._run_cli(argv)
             return {"ok": rc in (0, SUMMARY_FAILED), "rc": rc, "summary_failed": rc == SUMMARY_FAILED,
-                    "stt_failed": rc == STT_FAILED, "new_id": self._resolve(mid)}
+                    "stt_failed": rc == STT_FAILED, "new_id": self._resolve(mid, inode)}
 
         self._start("pipeline", mid, work)
         return {"ok": True}
@@ -553,9 +613,11 @@ class Api:
         if not re.match(r"^\d{4}-\d{2}-\d{2}-\d{4}$", mid[:15]) or len(mid) > 15:
             argv.append("--no-rename")
 
+        inode = self._inode(mid)
+
         def work():
             rc = self._run_cli(argv)
-            return {"ok": rc == 0, "rc": rc, "new_id": self._resolve(mid)}
+            return {"ok": rc == 0, "rc": rc, "new_id": self._resolve(mid, inode)}
 
         self._start("summary", mid, work)
         return {"ok": True}
@@ -756,9 +818,10 @@ def main(out_root: Path = config.OUT_ROOT) -> int:
     token = secrets.token_hex(16)
     srv = make_server(api, token)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{srv.server_address[1]}/{token}/"
+    theme = settings.load()["theme"]
+    url = f"http://127.0.0.1:{srv.server_address[1]}/{token}/?theme={theme}"  # 帶在網址上，第一個畫面就是對的顏色
     win = webview.create_window(f"{config.APP_NAME} {__version__}", url=url, js_api=api, width=1280, height=820,
-                                min_size=(900, 600), background_color="#141d1b", text_select=True)
+                                min_size=(900, 600), background_color=settings.THEMES[theme], text_select=True)
     api._window = win
     win.events.closing += api.on_closing
     webview.start(debug=bool(os.environ.get("MEETING_LOCAL_WEB_DEBUG")), private_mode=True)

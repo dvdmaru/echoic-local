@@ -24,6 +24,10 @@ if __name__ == "__main__":  # pragma: no cover - 由 PyInstaller 呼叫
         ok, msg = check_connection()
         print(("✅ " if ok else "❌ ") + msg)
         raise SystemExit(0 if ok else 1)
+    if len(sys.argv) > 1 and sys.argv[1] == "import":  # 匯入音檔；封裝版也能從終端機用
+        from meeting_local.cli import main as cli_main
+
+        raise SystemExit(cli_main(sys.argv[1:]))
     from meeting_local import webapp
 
     if webapp.available() and "--classic" not in sys.argv:
